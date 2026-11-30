@@ -233,3 +233,12 @@ https://docs.algovoi.co.uk/canonicalisation-substrate
 ```
 
 The full invitation is at https://docs.algovoi.co.uk/canonicalisation-substrate#adopt-the-substrate
+
+## Related
+
+<!-- related:begin -->
+- [`algovoi-substrate`](https://github.com/chopmob-cloud/algovoi-substrate): the JCS (RFC 8785) canonicalisation substrate underneath
+- [`algovoi-keyhygiene-conformance`](https://github.com/chopmob-cloud/algovoi-keyhygiene-conformance): the L0 key-hygiene and primality conformance battery
+- [`avm-algovoi-falcon`](https://github.com/chopmob-cloud/avm-algovoi-falcon): Falcon-1024 keys and post-quantum Algorand accounts
+- [`ap2-pq-conformance`](https://github.com/chopmob-cloud/ap2-pq-conformance): the AP2 post-quantum cross-scheme conformance fixtures
+<!-- related:end -->
