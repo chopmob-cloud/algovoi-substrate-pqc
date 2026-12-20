@@ -22,9 +22,9 @@ Underlying primitives (we depend on, do not claim authorship):
 See README.md for the full attribution table.
 """
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
-from .canonical import jcs_canonical_bytes, jcs_canonical_sha256_hex
+from .canonical import CANON_VERSION, jcs_canonical_bytes, jcs_canonical_sha256_hex
 from .proof import CanonicalAnchor, build_convergence_artefact
 from .registry import (
     KNOWN_SIGNATURE_ALGORITHMS,
@@ -61,6 +61,7 @@ __all__ = [
     "UnknownSignatureAlgorithm",
     "lookup_signature_algorithm",
     # canonical
+    "CANON_VERSION",
     "jcs_canonical_bytes",
     "jcs_canonical_sha256_hex",
     # sign

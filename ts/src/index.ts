@@ -25,7 +25,7 @@
  * Falcon-1024 patent disclosure (US7308097B2 with FRAND pledge).
  */
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 
 // registry
 export {
@@ -71,6 +71,7 @@ export {
 
 // proof
 export {
+  CANON_VERSION,
   canonicalAnchorFromPayload,
   buildConvergenceArtefact,
   type CanonicalAnchor,

@@ -12,6 +12,14 @@ canonical-JSON-serialised payloads to post-quantum signature primitives, with
 a fail-closed verifier discipline over an open-enum `signature_algorithm`
 registry.
 
+> **Scope and assurance.** This is a separate substrate-author utility, not
+> part of the Bubble v1.0.0 protocol or release, and it has not had an
+> independent audit. Its reference verifier covers ES256, Ed25519, Falcon-1024
+> and ML-DSA-65; registry rows without an implementation fail closed. Version
+> 0.1.3 fixes the four findings from the 2026-12-19 internal adversarial
+> review (F1 ES256 curve confusion, F2 `canon_version` pin, F3 stale test
+> count, F4 raw-point form).
+
 The underlying cryptographic primitives are **not** AlgoVoi-authored. This
 package is a thin substrate-author layer over audited upstream libraries. See
 the [upstream-attribution table](#upstream-primitives) below for the full
@@ -29,7 +37,7 @@ pip install algovoi-substrate-pqc
 | Fail-closed verifier discipline | **AlgoVoi** | Verifiers MUST treat unknown identifiers as opaque and refuse to verify. Implementors MAY declare any value. |
 | JCS+PQC integration pattern | **AlgoVoi** | Canonical bytes via RFC 8785 → signature via chosen scheme → artefact with `expected_canonical_sha256` byte-anchor. |
 | Cross-implementor byte-anchor convergence proof | **AlgoVoi** | One canonical payload, N signature schemes, byte-identical SHA-256 across implementations. |
-| Standalone reference verifier glue | **AlgoVoi** | ~70 lines of Python orchestrating canonical-bytes recomputation + signature verification across all four schemes. |
+| Standalone reference verifier glue | **AlgoVoi** | Python reference glue orchestrating canonical-bytes recomputation + signature verification for ES256, Ed25519, Falcon-1024 and ML-DSA-65. |
 
 ## Upstream primitives
 
@@ -132,11 +140,11 @@ The Python implementation surfaces this rule as
 ## Tests
 
 ```bash
-# Python (34 tests)
+# Python (43 tests)
 pip install -e .[dev]
 python -m pytest tests/ -v
 
-# TypeScript (33 tests)
+# TypeScript (39 tests)
 cd ts && npm install && npm test
 ```
 

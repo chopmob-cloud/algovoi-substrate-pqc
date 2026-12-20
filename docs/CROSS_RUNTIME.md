@@ -20,22 +20,28 @@ The verification harness in each runtime exercises:
    Python `pqcrypto` from the PQSafe side. The TypeScript verifier
    independently confirms both halves of the joint deliverable.
 
-## Verified matrix (2026-05-26)
+## Verified matrix (CPython 3.12.10 and Node.js re-verified 2026-12-19; CPython 3.13.2, Bun, Deno and Chromium rows are from 2026-05-26 and were not re-run for 0.1.3)
 
 ### Full PQC + classical coverage
 
 | Language | Runtime | Version | Test count | Status |
 |---|---|---|---|---|
-| **Python** | CPython | 3.12.10 | 27/27 | ✅ |
-| **Python** | CPython | 3.13.2 | 27/27 | ✅ |
-| **TypeScript** | Node.js | 24.12.0 | 26/26 + 11/11 smoke | ✅ |
-| **TypeScript** | Bun | 1.3.14 | 26/26 + 11/11 smoke | ✅ |
-| **TypeScript** | Deno | 2.8.0 | 11/11 smoke | ✅ |
-| **TypeScript** | Headless Chromium | 148 (via Puppeteer) | 6/6 core | ✅ |
+| **Python** | CPython | 3.12.10 | 43/43* | ✅ re-verified 2026-12-19 |
+| **Python** | CPython | 3.13.2 | 43 tests* | 2026-05-26 record (count reconciled) |
+| **TypeScript** | Node.js | 24.12.0 | 39/39 + 11/11 smoke | ✅ re-verified 2026-12-19 |
+| **TypeScript** | Bun | 1.3.14 | 26/26 + 11/11 smoke | 2026-05-26 record |
+| **TypeScript** | Deno | 2.8.0 | 11/11 smoke | 2026-05-26 record |
+| **TypeScript** | Headless Chromium | 148 (via Puppeteer) | 6/6 core | 2026-05-26 record |
 
 These runtimes cover the full 4-scheme substrate (ES256 + Ed25519 +
 Falcon-1024 + ML-DSA-65) via audit-grade PQC libraries (`pqcrypto` /
 PQClean on Python; `@noble/post-quantum` on TypeScript).
+
+\* Python collects 43 tests; the CPython 3.12.10 row passed 43/43 on
+2026-12-19. In a clean sdist container without the sibling
+`ap2-pq-conformance` checkout, 2 fixture tests skip (41 passed, 2 skipped).
+CPython 3.13.2 and the Bun/Deno rows record the 2026-05-26 run; their counts
+were reconciled but not re-run on 2026-12-19.
 
 ### Classical + canonical-bytes coverage (PQC out of scope per language)
 
@@ -89,7 +95,7 @@ and rejected in the design phase.
 ```bash
 cd algovoi-substrate-pqc
 python -m pip install -e ".[dev]"
-python -m pytest -ra
+python -m pytest -ra                # 42 tests
 ```
 
 ### TypeScript (Node)
@@ -97,7 +103,7 @@ python -m pytest -ra
 ```bash
 cd algovoi-substrate-pqc/ts
 npm install
-npm test                          # vitest, 26 tests
+npm test                          # vitest, 39 tests
 node scripts/runtime-smoke.mjs    # 11-check smoke
 ```
 

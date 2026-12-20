@@ -23,6 +23,7 @@ import { falcon1024 } from '@noble/post-quantum/falcon.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
 import { jcsCanonicalBytes } from './canonical.js';
+import { CANON_VERSION } from './proof.js';
 import { lookupSignatureAlgorithm } from './registry.js';
 
 function b64d(s: string): Uint8Array {
@@ -38,24 +39,101 @@ function b64d(s: string): Uint8Array {
 }
 
 /**
+ * DER content bytes of the id-ecPublicKey and prime256v1 (P-256) OIDs.
+ * ES256 (RFC 7518 §3.4) is ECDSA P-256 SHA-256 only: a SubjectPublicKeyInfo
+ * on any other curve (P-384, secp256k1, Ed25519, …) must be rejected.
+ */
+const EC_PUBLIC_KEY_OID = Uint8Array.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
+const PRIME256V1_OID = Uint8Array.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
+
+interface DerElement {
+  tag: number;
+  contentStart: number;
+  end: number;
+}
+
+function readDerElement(der: Uint8Array, offset: number): DerElement {
+  if (offset + 2 > der.length) {
+    throw new Error('truncated DER element');
+  }
+  const tag = der[offset]!;
+  let length = der[offset + 1]!;
+  let header = 2;
+  if ((length & 0x80) !== 0) {
+    const n = length & 0x7f;
+    if (n === 0 || n > 4 || offset + 2 + n > der.length) {
+      throw new Error('unsupported DER length encoding');
+    }
+    length = 0;
+    for (let i = 0; i < n; i++) {
+      length = (length << 8) | der[offset + 2 + i]!;
+    }
+    header = 2 + n;
+  }
+  const contentStart = offset + header;
+  const end = contentStart + length;
+  if (end > der.length) {
+    throw new Error('truncated DER value');
+  }
+  return { tag, contentStart, end };
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
  * Extract the raw uncompressed P-256 public-key point (65 bytes, leading 0x04)
  * from a DER-encoded SubjectPublicKeyInfo blob.
  *
- * The DER structure is fixed for P-256: a SEQUENCE containing an AlgorithmIdentifier
- * SEQUENCE (id-ecPublicKey + prime256v1) and a BIT STRING containing the raw
- * uncompressed point. The point itself is the last 65 bytes, starting with the
- * 0x04 uncompressed-point marker.
+ * The DER structure is fixed for P-256: a SEQUENCE containing an
+ * AlgorithmIdentifier SEQUENCE (id-ecPublicKey + prime256v1, no parameters)
+ * and a BIT STRING containing the raw uncompressed point. Any other curve OID
+ * or point encoding is rejected.
  */
 function extractP256RawFromDer(der: Uint8Array): Uint8Array {
-  // Find the 0x04 uncompressed-point marker. For P-256 SubjectPublicKeyInfo,
-  // this is always at byte 26 (after the BIT STRING header + unused-bits byte).
-  // We do a tolerant search for the last occurrence of 0x04 followed by 64 bytes.
-  for (let i = der.length - 65; i >= 0; i--) {
-    if (der[i] === 0x04 && der.length - i >= 65) {
-      return der.slice(i, i + 65);
-    }
+  const seq = readDerElement(der, 0);
+  if (seq.tag !== 0x30 || seq.end !== der.length) {
+    throw new Error('ES256 publicKeyDer must be a single DER SEQUENCE');
   }
-  throw new Error('could not locate uncompressed P-256 point in DER SubjectPublicKeyInfo');
+  const alg = readDerElement(der, seq.contentStart);
+  if (alg.tag !== 0x30) {
+    throw new Error('ES256 publicKeyDer missing AlgorithmIdentifier SEQUENCE');
+  }
+  const keyOid = readDerElement(der, alg.contentStart);
+  if (
+    keyOid.tag !== 0x06 ||
+    !bytesEqual(der.slice(keyOid.contentStart, keyOid.end), EC_PUBLIC_KEY_OID)
+  ) {
+    throw new Error('ES256 requires an id-ecPublicKey SubjectPublicKeyInfo');
+  }
+  const curveOid = readDerElement(der, keyOid.end);
+  if (
+    curveOid.tag !== 0x06 ||
+    !bytesEqual(der.slice(curveOid.contentStart, curveOid.end), PRIME256V1_OID)
+  ) {
+    throw new Error('ES256 requires a P-256 (prime256v1) public key DER');
+  }
+  if (curveOid.end !== alg.end) {
+    throw new Error('ES256 publicKeyDer AlgorithmIdentifier has unexpected parameters');
+  }
+  const bitString = readDerElement(der, alg.end);
+  if (bitString.tag !== 0x03 || bitString.end !== seq.end) {
+    throw new Error('ES256 publicKeyDer missing public-key BIT STRING');
+  }
+  const valueLength = bitString.end - bitString.contentStart;
+  if (
+    valueLength !== 66 ||
+    der[bitString.contentStart] !== 0x00 ||
+    der[bitString.contentStart + 1] !== 0x04
+  ) {
+    throw new Error('ES256 publicKeyDer must contain an uncompressed 65-byte SEC1 point');
+  }
+  return der.slice(bitString.contentStart + 1, bitString.end);
 }
 
 export interface VerifyResult {
@@ -66,6 +144,7 @@ export interface VerifyResult {
 
 export interface ArtefactVerifyResult {
   canonicalShaOk: boolean;
+  canonVersionOk: boolean;
   canonicalShaRecomputed: string;
   canonicalShaExpected: string;
   signatures: VerifyResult[];
@@ -105,6 +184,11 @@ function verifyES256WithOptions(
     let pub: Uint8Array;
     if (typeof sig['publicKey_b64'] === 'string') {
       pub = b64d(sig['publicKey_b64']);
+      if (pub.length !== 65 || pub[0] !== 0x04) {
+        throw new Error(
+          `ES256 publicKey_b64 must be an uncompressed 65-byte SEC1 point (0x04 || X || Y); got ${pub.length} bytes`,
+        );
+      }
     } else if (typeof sig['publicKeyDer'] === 'string') {
       pub = extractP256RawFromDer(b64d(sig['publicKeyDer']));
     } else {
@@ -221,6 +305,7 @@ export function verifySignature(
 export interface Artefact {
   mandate_body?: unknown;
   payload?: unknown;
+  canon_version?: string;
   expected_canonical_sha256: string;
   signatures: Record<string, Record<string, unknown>>;
 }
@@ -242,6 +327,8 @@ export function verifyArtefact(artefact: Artefact): ArtefactVerifyResult {
   const recomputed = 'sha256:' + bytesToHex(sha256(canonical));
   const expected = artefact.expected_canonical_sha256;
   const canonicalShaOk = recomputed === expected;
+  const canonVersionOk =
+    artefact.canon_version === undefined || artefact.canon_version === CANON_VERSION;
 
   const signatures: VerifyResult[] = [];
   for (const [algorithm, sig] of Object.entries(artefact.signatures ?? {})) {
@@ -250,12 +337,17 @@ export function verifyArtefact(artefact: Artefact): ArtefactVerifyResult {
 
   return {
     canonicalShaOk,
+    canonVersionOk,
     canonicalShaRecomputed: recomputed,
     canonicalShaExpected: expected,
     signatures,
     // An artefact with zero declared signatures is never valid.
     // `[].every(...)` vacuously returns true — the fail-closed substrate rule
     // requires an explicit positive signal from at least one verified scheme.
-    ok: canonicalShaOk && signatures.length > 0 && signatures.every((s) => s.ok),
+    ok:
+      canonicalShaOk &&
+      canonVersionOk &&
+      signatures.length > 0 &&
+      signatures.every((s) => s.ok),
   };
 }

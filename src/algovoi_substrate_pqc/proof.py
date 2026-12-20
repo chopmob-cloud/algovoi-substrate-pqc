@@ -19,7 +19,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
-from .canonical import jcs_canonical_bytes
+from .canonical import CANON_VERSION, jcs_canonical_bytes
 
 
 @dataclass
@@ -79,6 +79,7 @@ def build_convergence_artefact(
     return {
         "schema_version": "1.0",
         "artefact_id": artefact_id,
+        "canon_version": CANON_VERSION,
         "canonicalizer": canonicalizer,
         "published_at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds").replace(
             "+00:00", "Z"

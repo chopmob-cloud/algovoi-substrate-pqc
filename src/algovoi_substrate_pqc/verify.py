@@ -32,12 +32,14 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
-from .canonical import jcs_canonical_bytes
+from .canonical import CANON_VERSION, jcs_canonical_bytes
 from .registry import (
     KNOWN_SIGNATURE_ALGORITHMS,
     UnknownSignatureAlgorithm,
     lookup_signature_algorithm,
 )
+
+_MISSING_CANON_VERSION = object()
 
 
 def _b64d(s: str) -> bytes:
@@ -64,6 +66,8 @@ class ArtefactVerifyResult:
     canonical_sha_recomputed: str
     canonical_sha_expected: str
     signatures: list[VerifyResult]
+    canon_version: str | None = None
+    canon_version_ok: bool = False
 
     @property
     def ok(self) -> bool:
@@ -73,8 +77,16 @@ class ArtefactVerifyResult:
         ``all([])`` would otherwise vacuously return ``True`` — the fail-closed
         substrate rule requires an explicit positive signal from at least one
         verified scheme.
+
+        A ``canon_version`` pin, when present, must equal :data:`CANON_VERSION`
+        (``jcs-rfc8785-v2``); an unknown pin fails closed.
         """
-        return self.canonical_sha_ok and bool(self.signatures) and all(s.ok for s in self.signatures)
+        return (
+            self.canonical_sha_ok
+            and self.canon_version_ok
+            and bool(self.signatures)
+            and all(s.ok for s in self.signatures)
+        )
 
 
 def _load_p256_public_key(sig: dict[str, Any]):
@@ -84,11 +96,29 @@ def _load_p256_public_key(sig: dict[str, Any]):
     AP2 PQ v0 fixtures historically use DER (from Python cryptography); the
     TypeScript producer emits raw uncompressed bytes. The substrate-author
     convention accepts both.
+
+    ES256 is ECDSA P-256 SHA-256 only (RFC 7518 §3.4): a DER key on any other
+    curve (P-384, secp256k1, …) is rejected, and the raw form must be an
+    uncompressed 65-byte SEC1 point (0x04 || X || Y), not a compressed
+    33-byte point.
     """
     if isinstance(sig.get("publicKeyDer"), str):
-        return serialization.load_der_public_key(_b64d(sig["publicKeyDer"]))
+        pub = serialization.load_der_public_key(_b64d(sig["publicKeyDer"]))
+        if not isinstance(pub, ec.EllipticCurvePublicKey) or not isinstance(
+            pub.curve, ec.SECP256R1
+        ):
+            curve_name = getattr(getattr(pub, "curve", None), "name", type(pub).__name__)
+            raise ValueError(
+                f"ES256 requires a P-256 (secp256r1) public key; got {curve_name}"
+            )
+        return pub
     if isinstance(sig.get("publicKey_b64"), str):
         raw = _b64d(sig["publicKey_b64"])
+        if len(raw) != 65 or raw[0] != 0x04:
+            raise ValueError(
+                "ES256 publicKey_b64 must be an uncompressed 65-byte SEC1 point "
+                f"(0x04 || X || Y); got {len(raw)} bytes"
+            )
         return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
     raise KeyError("ES256 signature missing publicKey_b64 / publicKeyDer")
 
@@ -271,6 +301,11 @@ def verify_artefact(artefact: dict[str, Any]) -> ArtefactVerifyResult:
     recomputed_sha = "sha256:" + hashlib.sha256(canonical).hexdigest()
     sha_ok = recomputed_sha == expected_sha
 
+    canon_version = artefact.get("canon_version", _MISSING_CANON_VERSION)
+    canon_version_ok = (
+        canon_version is _MISSING_CANON_VERSION or canon_version == CANON_VERSION
+    )
+
     results: list[VerifyResult] = []
     for algorithm, sig in artefact.get("signatures", {}).items():  # type: ignore[union-attr]
         results.append(verify_signature(canonical, algorithm, sig))
@@ -280,6 +315,10 @@ def verify_artefact(artefact: dict[str, Any]) -> ArtefactVerifyResult:
         canonical_sha_recomputed=recomputed_sha,
         canonical_sha_expected=expected_sha,
         signatures=results,
+        canon_version=(
+            None if canon_version is _MISSING_CANON_VERSION else canon_version
+        ),
+        canon_version_ok=canon_version_ok,
     )
 
 

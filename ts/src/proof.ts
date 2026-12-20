@@ -22,6 +22,9 @@ function b64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+/** Canonicalisation discipline pin carried by artefacts built by this package. */
+export const CANON_VERSION = 'jcs-rfc8785-v2';
+
 export interface CanonicalAnchor {
   bytes: Uint8Array;
   sha256HexPrefixed: string;
@@ -62,6 +65,7 @@ export function buildConvergenceArtefact(
   return {
     schema_version: '1.0',
     artefact_id: options.artefactId,
+    canon_version: CANON_VERSION,
     canonicalizer: options.canonicalizer ?? 'canonicalize@3.0.0',
     published_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     anchored_to: options.anchoredTo ?? {},

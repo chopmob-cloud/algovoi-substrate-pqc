@@ -5,6 +5,38 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [0.1.3] — 2026-12-19 — Red-team fixes
+
+### Security
+
+- **F1 (HIGH)** — ES256 is now strictly ECDSA P-256 SHA-256: Python `publicKeyDer` keys on
+  any other curve (P-384, secp256k1) are rejected (`verify.py`, `_load_p256_public_key`), and
+  the TypeScript verifier parses the DER SPKI AlgorithmIdentifier and requires
+  id-ecPublicKey + prime256v1 (`ts/src/verify.ts`).
+  Previously a P-384 or secp256k1 key verifying under the `ES256` identifier returned
+  `ok=True` in Python.
+- **F4 (minor)** — `publicKey_b64` must be an uncompressed 65-byte SEC1 point
+  (`0x04 || X || Y`) in both Python and TypeScript; a compressed 33-byte point is now
+  rejected, matching the docstring.
+
+### Added
+
+- **F2** — `build_convergence_artefact()` now emits `canon_version: "jcs-rfc8785-v2"`
+  in Python and TypeScript, and `verify_artefact()` / `verifyArtefact()` validate
+  the pin when present (`canon_version_ok` on `ArtefactVerifyResult`); unknown
+  pins fail closed. Legacy artefacts without the pin still verify. New export:
+  `CANON_VERSION`.
+- 9 Python security regression tests (F1, F4, F2) — `tests/test_security.py`;
+  6 TypeScript regression tests for the `canon_version` pin and F1/F4 — `ts/tests/security.test.ts`.
+
+### Changed
+
+- **F3** — `docs/CROSS_RUNTIME.md` Python test counts updated to the actual suite count
+  (43) and the Node.js row to 39; README test counts updated. Rows not re-run retain
+  their 2026-05-26 record.
+
+---
+
 ## [0.1.2] — 2026-05-27 — Security patch
 
 ### Security

@@ -16,6 +16,12 @@ from typing import Any
 
 import rfc8785
 
+#: Canonicalisation discipline pin value emitted as ``canon_version`` on
+#: artefacts built by this package. The full discipline URN is
+#: ``urn:x402:canonicalisation:jcs-rfc8785-v2`` (PQC-aware); the artefact field
+#: carries the short value ``jcs-rfc8785-v2``.
+CANON_VERSION = "jcs-rfc8785-v2"
+
 
 def jcs_canonical_bytes(payload: Any) -> bytes:
     """Return the RFC 8785 JCS canonical-byte representation of ``payload``.

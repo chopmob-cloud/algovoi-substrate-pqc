@@ -141,3 +141,138 @@ def test_known_unimplemented_algorithm_returns_not_ok(simple_payload):
     result = verify_signature(canonical, "HMAC-SHA-256", {"signature_b64": "dGVzdA=="})
     assert result.ok is False
     assert "no verifier" in result.detail.lower() or "not implemented" in result.detail.lower()
+
+
+# ---------------------------------------------------------------------------
+# 0.1.3 — F1 ES256 curve confusion, F4 raw-point form, F2 canon_version pin
+# ---------------------------------------------------------------------------
+
+import base64
+
+from cryptography.hazmat.primitives import hashes, serialization
+
+from algovoi_substrate_pqc import CANON_VERSION, verify_es256
+from algovoi_substrate_pqc.verify import VerifyResult
+
+
+def _b64e(b: bytes) -> str:
+    return base64.b64encode(b).decode("ascii")
+
+
+def _p256_key_and_sig(simple_payload):
+    sk = ec.generate_private_key(ec.SECP256R1())
+    canonical = jcs_canonical_bytes(simple_payload)
+    sig_der = sk.sign(canonical, ec.ECDSA(hashes.SHA256()))
+    pub_der = sk.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return sk, canonical, sig_der, pub_der
+
+
+def test_es256_rejects_p384_key_labelled_es256(simple_payload):
+    """F1: a P-384 key + signature labelled ES256 must not verify."""
+    sk = ec.generate_private_key(ec.SECP384R1())
+    canonical = jcs_canonical_bytes(simple_payload)
+    sig_der = sk.sign(canonical, ec.ECDSA(hashes.SHA256()))
+    pub_der = sk.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    r = verify_es256(canonical, {"publicKeyDer": _b64e(pub_der), "signature_der": _b64e(sig_der)})
+    assert r.ok is False
+    assert "P-256" in r.detail and "secp384r1" in r.detail
+
+    art = {
+        "mandate_body": simple_payload,
+        "expected_canonical_sha256": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+        "signatures": {"ES256": {"publicKeyDer": _b64e(pub_der), "signature_der": _b64e(sig_der)}},
+    }
+    assert verify_artefact(art).ok is False
+
+
+def test_es256_rejects_secp256k1_key_labelled_es256(simple_payload):
+    """F1: a secp256k1 key + signature labelled ES256 must not verify."""
+    sk = ec.generate_private_key(ec.SECP256K1())
+    canonical = jcs_canonical_bytes(simple_payload)
+    sig_der = sk.sign(canonical, ec.ECDSA(hashes.SHA256()))
+    pub_der = sk.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    r = verify_es256(canonical, {"publicKeyDer": _b64e(pub_der), "signature_der": _b64e(sig_der)})
+    assert r.ok is False
+    assert "secp256k1" in r.detail
+
+
+def test_es256_accepts_p256_der_control(simple_payload):
+    """Control: P-256 DER key and DER signature still verify under ES256."""
+    _sk, canonical, sig_der, pub_der = _p256_key_and_sig(simple_payload)
+    r = verify_es256(canonical, {"publicKeyDer": _b64e(pub_der), "signature_der": _b64e(sig_der)})
+    assert r.ok is True, r.detail
+
+
+def test_es256_rejects_compressed_point(simple_payload):
+    """F4: a compressed 33-byte SEC1 point must be rejected for publicKey_b64."""
+    sk, canonical, sig_der, _pub_der = _p256_key_and_sig(simple_payload)
+    pt = sk.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.CompressedPoint
+    )
+    assert len(pt) == 33
+    r = verify_es256(canonical, {"publicKey_b64": _b64e(pt), "signature_der": _b64e(sig_der)})
+    assert r.ok is False
+    assert "uncompressed 65-byte" in r.detail
+
+
+def test_es256_accepts_uncompressed_raw_point_control(simple_payload):
+    """Control: a 65-byte 0x04||X||Y point with a DER signature verifies."""
+    sk, canonical, sig_der, _pub_der = _p256_key_and_sig(simple_payload)
+    pt = sk.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    assert len(pt) == 65 and pt[0] == 0x04
+    r = verify_es256(canonical, {"publicKey_b64": _b64e(pt), "signature_der": _b64e(sig_der)})
+    assert r.ok is True, r.detail
+
+
+def test_artefact_emits_canon_version(simple_payload):
+    """F2: artefacts built by this package carry canon_version: jcs-rfc8785-v2."""
+    sk = ec.generate_private_key(ec.SECP256R1())
+    sigs = {"ES256": sign_es256(simple_payload, sk)}
+    art = build_convergence_artefact(simple_payload, sigs, artefact_id="test-cv")
+    assert art["canon_version"] == "jcs-rfc8785-v2" == CANON_VERSION
+    res = verify_artefact(art)
+    assert res.canon_version_ok is True
+    assert res.ok is True
+
+
+def test_artefact_rejects_wrong_canon_version(simple_payload):
+    """F2: an unknown canon_version pin fails closed."""
+    sk = ec.generate_private_key(ec.SECP256R1())
+    sigs = {"ES256": sign_es256(simple_payload, sk)}
+    art = build_convergence_artefact(simple_payload, sigs, artefact_id="test-cv-bad")
+    art["canon_version"] = "jcs-rfc8785-v9"
+    res = verify_artefact(art)
+    assert res.canon_version_ok is False
+    assert res.ok is False
+
+
+def test_artefact_rejects_explicit_null_canon_version(simple_payload):
+    """F2 parity: explicit JSON null is not the same as an absent pin."""
+    sk = ec.generate_private_key(ec.SECP256R1())
+    sigs = {"ES256": sign_es256(simple_payload, sk)}
+    art = build_convergence_artefact(simple_payload, sigs, artefact_id="test-cv-null")
+    art["canon_version"] = None
+    res = verify_artefact(art)
+    assert res.canon_version is None
+    assert res.canon_version_ok is False
+    assert res.ok is False
+
+
+def test_artefact_without_canon_version_still_accepts_legacy(simple_payload):
+    """F2 compatibility: legacy artefacts without the pin still verify."""
+    sk = ec.generate_private_key(ec.SECP256R1())
+    sigs = {"ES256": sign_es256(simple_payload, sk)}
+    art = build_convergence_artefact(simple_payload, sigs, artefact_id="test-cv-legacy")
+    art.pop("canon_version")
+    res = verify_artefact(art)
+    assert res.canon_version is None
+    assert res.canon_version_ok is True
+    assert res.ok is True
